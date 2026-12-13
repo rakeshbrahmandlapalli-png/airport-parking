@@ -13,7 +13,8 @@ import {
   MESSAGE_TEMPLATES, renderTemplate, smsInfo, toWhatsAppNumber,
   type TemplateId,
 } from "@/app/lib/messageTemplates";
-import { detectAirport, operatesAt, assignableTo, operatorLabel, AIRPORT_NAME } from "@/app/lib/airport";
+import { detectAirport, operatesAt, assignableTo, operatorLabel, instructionsFor, AIRPORT_NAME } from "@/app/lib/airport";
+import { sanitizeHtml } from "@/app/lib/sanitizeHtml";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AdminSidebar, AdminMobileNav } from "@/components/admin/AdminNav";
 
@@ -564,6 +565,9 @@ function DashboardContent() {
   // Templates render from the same module the automated senders use, so a
   // message typed here matches the automated ones word for word.
 
+  /** 24/7 Meet & Greet is the only operator whose instructions show on the booking panel. */
+  const is247Operator = (c: { name?: string | null } | null) => /^\s*24\s*\/\s*7\b/i.test(String(c?.name ?? ""));
+
   const companyForBooking = (b: any) =>
     b?.company_id ? companies.find((c) => c.id === b.company_id) || null : null;
 
@@ -1056,6 +1060,32 @@ function DashboardContent() {
             {b.promo_code && detailRow("Promo code", <span className="font-mono">{b.promo_code}</span>)}
             {detailRow("Paid by", b.stripe_session_id ? "Card (Stripe)" : "Added manually")}
           </>)}
+
+          {/* Arrival and return instructions, shown only for 24/7 Meet & Greet.
+              Same resolver the customer emails use, so staff read exactly what
+              the customer was sent. Stored as HTML, so sanitise before render. */}
+          {(() => {
+            const comp = companyForBooking(b);
+            if (!is247Operator(comp)) return null;
+            const code = detectAirport(b.airport);
+            return (["arrival", "return"] as const).map((kind) => {
+              const res = instructionsFor(comp, code, kind);
+              return <div key={kind}>{detailSection(kind === "arrival" ? "Arrival instructions" : "Return instructions",
+                <div className="py-3 space-y-2">
+                  {res.source === "none" && (
+                    <p className="flex items-start gap-2 text-xs text-amber-300">
+                      <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                      {res.warning || `No ${kind} instructions saved for ${code ? AIRPORT_NAME[code] : "this airport"}. Customers see the fallback below.`}
+                    </p>
+                  )}
+                  <div
+                    className="text-sm leading-relaxed text-fg-2 [&_b]:text-fg [&_strong]:text-fg [&_a]:text-blue-400 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:mb-2"
+                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(res.text) }}
+                  />
+                </div>
+              )}</div>;
+            });
+          })()}
 
           <section>
             <h4 className="text-sm font-semibold text-fg mb-2">Operator</h4>
